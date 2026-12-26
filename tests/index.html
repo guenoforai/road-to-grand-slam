@@ -1,0 +1,38 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Rule checks</title><body style="font:16px system-ui;padding:20px"><pre id="out"></pre>
+<script src="../js/fixtures.js"></script><script src="../js/rules.js"></script>
+<script>
+const out = []; let bad = 0;
+const eq = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; out.push((ok ? 'ok    ' : 'FAIL  ') + name + (ok ? '' : ` got ${JSON.stringify(got)} want ${JSON.stringify(want)}`)); };
+const s = (p, r) => G.scoreMatch(p, r).points;
+eq('exact score = 10', s([24,20],[24,20]), 10);
+eq('winner, margin 3 off = 5', s([27,20],[24,20]), 5);
+eq('margin exactly 5 off = 5', s([29,20],[24,20]), 5);
+eq('margin 6 off = 3', s([30,20],[24,20]), 3);
+eq('wrong winner, close margin = 0', s([20,21],[21,20]), 0);
+eq('away win = 5', s([10,20],[13,20]), 5);
+eq('exact draw = 10', s([23,23],[23,23]), 10);
+eq('draw, other score = 5', s([15,15],[23,23]), 5);
+eq('draw called, not a draw = 0', s([20,20],[21,20]), 0);
+eq('no pick = 0', s(undefined,[21,20]), 0);
+eq('no result = 0', s([21,20],undefined), 0);
+eq('impossible scores refused', [0,1,2,3,4,5,-1,2.5,NaN].map(G.validScore), [true,false,false,true,false,true,false,false,false]);
+const m = G.MATCHES[0], k = m.kickoff, min = 60000;
+eq('open 10m01s before', G.isLocked(m, k - 10*min - 1000), false);
+eq('locked 10m before', G.isLocked(m, k - 10*min), true);
+eq('hidden 1s before kick-off', G.isRevealed(m, k - 1000), false);
+eq('revealed at kick-off', G.isRevealed(m, k), true);
+eq('15 matches, 3 per round', [G.MATCHES.length, ...[1,2,3,4,5].map(r => G.MATCHES.filter(x => x.round === r).length)], [15,3,3,3,3,3]);
+eq('every pair meets once', new Set(G.MATCHES.map(x => [x.home, x.away].sort().join())).size, 15);
+const f = { winner: 'IRE', spoon: 'WAL', slam: true };
+eq('bonus full', G.scoreBonus(f, f), 20);
+eq('bonus slam no', G.scoreBonus({ ...f, slam: false }, f), 15);
+eq('bonus missing', G.scoreBonus(null, f), 0);
+const P = ['a','b','c','d'].map(u => ({ uid: u, nickname: u }));
+const res = { r1m1: [24,20], r1m2: [20,10] };
+// a: one exact (10). b and d: 5 + 5, same record. c: nothing.
+const rows = G.leaderboard(P, { r1m1: { a: [24,20], b: [27,20], d: [27,20] }, r1m2: { a: [10,20], b: [23,10], d: [23,10] } }, res, {}, null);
+eq('ties: exact first, then shared rank', rows.map(r => [r.uid, r.points, r.rank]), [['a',10,1],['b',10,2],['d',10,2],['c',0,4]]);
+eq('round not complete until 3 results', G.roundWinners(rows, res)[0].complete, false);
+eq('round tie shared', G.roundWinners(rows, { ...res, r1m3: [3,0] })[0].winners.length, 3);
+document.getElementById('out').textContent = `${out.length - bad} of ${out.length} passed\n\n` + out.join('\n');
+</script>

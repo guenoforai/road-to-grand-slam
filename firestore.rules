@@ -1,0 +1,94 @@
+rules_version = '2';
+// Road to Grand Slam: who can read and write what. Google's servers enforce this,
+// using their own clock. Anything not listed here is refused.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Kick-off times in milliseconds (UTC). Keep in step with js/fixtures.js.
+    function kickoff(id) {
+      return {
+        'r1m1': 1801858200000,
+        'r1m2': 1801923000000,
+        'r1m3': 1801932000000,
+        'r2m1': 1802527800000,
+        'r2m2': 1802536800000,
+        'r2m3': 1802617800000,
+        'r3m1': 1803132600000,
+        'r3m2': 1803141600000,
+        'r3m3': 1803222600000,
+        'r4m1': 1804277400000,
+        'r4m2': 1804342200000,
+        'r4m3': 1804351200000,
+        'r5m1': 1804947000000,
+        'r5m2': 1804956000000,
+        'r5m3': 1804968600000
+      }[id];
+    }
+    function isOpen(id) { return request.time.toMillis() < kickoff(id) - 600000; }  // closes 10 min before
+    function hasStarted(id) { return request.time.toMillis() >= kickoff(id); }
+    function signedInAs(uid) { return request.auth != null && request.auth.uid == uid; }
+    function isMember() {
+      return request.auth != null && exists(/databases/$(database)/documents/members/$(request.auth.uid));
+    }
+    function isAdmin() {
+      return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function isScore(n) { return n is int && n >= 0 && n <= 150 && !(n in [1, 2, 4]); }
+    function isTeam(t) { return t in ['ENG', 'FRA', 'IRE', 'ITA', 'SCO', 'WAL']; }
+
+    // The invite code lives in config/access. No player can read it, only match it.
+    match /members/{uid} {
+      allow get: if signedInAs(uid);
+      allow create: if signedInAs(uid)
+        && request.resource.data.keys().hasOnly(['code'])
+        && request.resource.data.code == get(/databases/$(database)/documents/config/access).data.code;
+    }
+
+    // Organisers. Can only be added from the Firebase console.
+    match /admins/{uid} {
+      allow get: if signedInAs(uid);
+    }
+
+    match /users/{uid} {
+      allow read: if isMember();
+      allow create, update: if signedInAs(uid) && isMember()
+        && request.resource.data.keys().hasOnly(['nickname', 'avatar', 'team', 'key'])
+        && request.resource.data.nickname is string
+        && request.resource.data.nickname.size() >= 2 && request.resource.data.nickname.size() <= 16
+        && request.resource.data.avatar in ['headband', 'cap', 'grin', 'shades', 'tache', 'mud', 'eye', 'beret']
+        && isTeam(request.resource.data.team)
+        && getAfter(/databases/$(database)/documents/nicknames/$(request.resource.data.key)).data.uid == uid;
+    }
+
+    // One entry per nickname, so two players can't share one.
+    match /nicknames/{key} {
+      allow get: if isMember();
+      allow create: if isMember() && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if isMember() && resource.data.uid == request.auth.uid;
+    }
+
+    // Your own pick is always yours to see. Everyone else's appears at kick-off.
+    match /matches/{id}/picks/{uid} {
+      allow get: if signedInAs(uid);
+      allow read: if isMember() && hasStarted(id);
+      allow create, update: if signedInAs(uid) && isMember() && isOpen(id)
+        && request.resource.data.keys().hasOnly(['h', 'a'])
+        && isScore(request.resource.data.h) && isScore(request.resource.data.a);
+    }
+
+    match /bonus/{uid} {
+      allow get: if signedInAs(uid);
+      allow read: if isMember() && hasStarted('r1m1');
+      allow create, update: if signedInAs(uid) && isMember() && isOpen('r1m1')
+        && request.resource.data.keys().hasOnly(['winner', 'spoon', 'slam'])
+        && isTeam(request.resource.data.winner) && isTeam(request.resource.data.spoon)
+        && request.resource.data.winner != request.resource.data.spoon
+        && request.resource.data.slam is bool;
+    }
+
+    match /game/results {
+      allow get: if isMember();
+      allow create, update: if isAdmin();
+    }
+  }
+}
